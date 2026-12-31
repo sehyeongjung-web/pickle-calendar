@@ -1,9 +1,9 @@
 /* 피클달력 Service Worker — 앱 셸 + 아이콘 + events.enc.json 오프라인 캐시
-   빌드 버전: 4dd1657e · GitHub Pages 서브경로(/pickle-calendar/) 호환: 모든 경로를 SW 위치 기준 상대경로로 해석
+   빌드 버전: d99289ca · GitHub Pages 서브경로(/pickle-calendar/) 호환: 모든 경로를 SW 위치 기준 상대경로로 해석
    - HTML/events.enc.json: 네트워크 우선(성공 시 캐시 갱신) → 오프라인 시 캐시
    - 아이콘/manifest 등: stale-while-revalidate
 */
-const VERSION = 'pickle-calendar-4dd1657e';
+const VERSION = 'pickle-calendar-d99289ca';
 const SCOPE_URL = new URL('./', self.location.href);
 const SCOPE_PATH = SCOPE_URL.pathname;          // 예: '/pickle-calendar/' 또는 '/'
 const abs = (rel) => new URL(rel, SCOPE_URL).href;

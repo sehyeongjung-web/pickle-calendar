@@ -413,6 +413,35 @@ input.switch:checked::after{ transform:translateX(20px); background:var(--on-key
   font-weight:700; font-size:15px; transition:transform .12s ease-out;
 }
 
+/* ---------- 반복 일정 (repeat) ---------- */
+.repTypeChips{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.repTypeChips .chip{ padding:0 6px; font-size:13px; }
+.repOpts{ display:flex; flex-direction:column; gap:8px; margin-top:2px; }
+.repRow{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.repStepper{ display:inline-flex; align-items:center; gap:6px; }
+.stepbtn{
+  width:44px; height:44px; border-radius:12px; background:var(--fill); color:var(--text);
+  font-size:20px; font-weight:800; line-height:1; display:grid; place-items:center;
+  transition:transform .12s ease-out;
+}
+.stepbtn:active{ transform:scale(.94); }
+.stepval{ min-width:96px; text-align:center; font-size:15px; font-weight:800; }
+.wdchips{ display:flex; gap:5px; width:100%; }
+.wdchip{
+  flex:1 1 0; min-width:0; height:42px; border-radius:12px; background:var(--fill);
+  font-size:13px; font-weight:700; color:var(--text); display:grid; place-items:center;
+  transition:transform .12s ease-out, background-color .15s ease-out;
+}
+.wdchip.on{ background:var(--key); color:var(--on-key); }
+.wdchip:active{ transform:scale(.95); }
+.repNote{ font-size:12.5px; color:var(--quiet); line-height:1.5; margin:0; }
+.repNote b{ color:var(--text); }
+.repPreview{
+  font-size:13px; font-weight:800; line-height:1.45; padding:9px 12px; border-radius:12px;
+  background:var(--fill); color:var(--text);
+}
+.tag.rep{ background:var(--card); border-radius:999px; padding:2px 10px 2px 8px; font-weight:700; }
+
 /* ---------- toast ---------- */
 .toast{
   position:fixed; left:50%; bottom:calc(22px + env(safe-area-inset-bottom)); z-index:35;
@@ -613,6 +642,13 @@ input.switch:checked::after{ transform:translateX(20px); background:var(--on-key
       <label class="field"><span>메모</span><textarea id="fNote" rows="2" placeholder="선택 입력" maxlength="2000"></textarea></label>
       <div class="field"><span>스티커 이모지</span><div class="stickerpick" id="fStickers" role="group" aria-label="스티커 선택"></div></div>
       <div class="field"><span>분류</span><div class="chips" id="fCats" role="group" aria-label="분류 선택"></div></div>
+      <div class="field"><span>반복</span>
+        <div class="chips repTypeChips" id="fRepTypes" role="group" aria-label="반복 유형"></div>
+        <div class="repOpts" id="fRepOpts" hidden></div>
+        <div class="chips" id="fRepUntilChips" role="group" aria-label="반복 종료 조건" hidden></div>
+        <input id="fRepUntil" type="date" min="1965-01-01" max="2028-12-31" hidden aria-label="반복 종료 날짜">
+        <p class="repPreview" id="fRepPreview" hidden aria-live="polite"></p>
+      </div>
       <label class="toggleRow"><span><strong>매년 음력 반복</strong><small>음력 같은 날짜에 해마다 표시해요</small></span><input type="checkbox" id="fLunar" class="switch"></label>
       <label class="toggleRow"><span><strong>보관함에 킵</strong><small>보관함 탭에 모아 둬요</small></span><input type="checkbox" id="fKeep" class="switch"></label>
       <p class="formerr" id="fErr" hidden>제목을 입력해 주세요.</p>
@@ -24157,6 +24193,151 @@ function lsKeys(){
   return out;
 }
 
+/* ---------- 반복 일정 (repeat) helpers ----------
+   repeat: { type:'daily'|'weekly'|'monthly_date'|'monthly_weekday'|'yearly_solar'|'yearly_lunar',
+             interval?:number, days?:number[], weekOrd?:number, weekday?:number,
+             until?:'YYYY-MM-DD', exceptions?:string[] }
+   기존 lunarRepeat:true 이벤트는 repeat:{type:'yearly_lunar'} 로 자동 승격해 같은 경로로 계산한다. */
+var REPEAT_TYPES = ['daily','weekly','monthly_date','monthly_weekday','yearly_solar','yearly_lunar'];
+var REP_ORD_LABELS = { '-1':'마지막', '1':'첫째', '2':'둘째', '3':'셋째', '4':'넷째', '5':'다섯째' };
+var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function clampInt(v, lo, hi, dflt){
+  v = parseInt(v, 10);
+  if(isNaN(v)) return dflt;
+  if(v < lo) return lo;
+  if(v > hi) return hi;
+  return v;
+}
+function daysInMonth(y, m){ return new Date(y, m, 0).getDate(); }
+function diffDays(fromDs, toDs){
+  var a = parseYmd(fromDs), b = parseYmd(toDs);
+  return Math.round((Date.UTC(b.y, b.m - 1, b.d) - Date.UTC(a.y, a.m - 1, a.d)) / 86400000);
+}
+function autoWeekOrd(ds){
+  var p = parseYmd(ds);
+  return (p.d + 7 > daysInMonth(p.y, p.m)) ? -1 : (Math.floor((p.d - 1) / 7) + 1);
+}
+/* 한 달의 N번째(또는 마지막: ord=-1) 요일 날짜. 그 달에 없으면(5번째 없음) 0 */
+function nthWeekdayOfMonth(y, m, weekday, ord){
+  var dim = daysInMonth(y, m);
+  if(ord === -1){
+    var lastDow = new Date(y, m - 1, dim).getDay();
+    return dim - ((lastDow - weekday + 7) % 7);
+  }
+  var firstDow = new Date(y, m - 1, 1).getDay();
+  var d = 1 + ((weekday - firstDow + 7) % 7) + (ord - 1) * 7;
+  return d <= dim ? d : 0;
+}
+function normalizeRepeat(rep, dateStr){
+  if(!rep || typeof rep !== 'object' || REPEAT_TYPES.indexOf(rep.type) < 0) return null;
+  var t = rep.type;
+  var out = { type: t };
+  if(t === 'daily'){ out.interval = clampInt(rep.interval, 1, 30, 1); }
+  else if(t === 'weekly'){
+    out.interval = clampInt(rep.interval, 1, 12, 1);
+    var days = [];
+    if(Array.isArray(rep.days)) rep.days.forEach(function(d){ d = +d; if(d >= 0 && d <= 6 && days.indexOf(d) < 0) days.push(d); });
+    if(!days.length) days.push(dowOf(dateStr));
+    days.sort(function(a, b){ return a - b; });
+    out.days = days;
+  }
+  else if(t === 'monthly_weekday'){
+    out.weekday = (rep.weekday >= 0 && rep.weekday <= 6) ? +rep.weekday : dowOf(dateStr);
+    var ord = +rep.weekOrd;
+    out.weekOrd = (ord === -1 || (ord >= 1 && ord <= 5)) ? ord : autoWeekOrd(dateStr);
+  }
+  else if(t === 'yearly_solar'){ out.interval = clampInt(rep.interval, 1, 50, 1); }
+  if(rep.until && DATE_RE.test(rep.until) && (!dateStr || rep.until >= dateStr)) out.until = rep.until;
+  var ex = [];
+  if(Array.isArray(rep.exceptions)) rep.exceptions.forEach(function(d){ if(DATE_RE.test(d) && ex.indexOf(d) < 0) ex.push(d); });
+  if(ex.length){ ex.sort(); out.exceptions = ex; }
+  return out;
+}
+/* 사람이 읽는 반복 규칙 한 줄: '매주 월·수·금', '매월 둘째 토요일', '매년 3월 6일' 등 */
+function repeatRuleText(ev){
+  var rep = ev && ev.repeat;
+  if(!rep) return '';
+  var t = rep.type;
+  var p = parseYmd(ev.date);
+  if(t === 'daily'){
+    var iv = rep.interval || 1;
+    return iv === 1 ? '매일' : (iv === 2 ? '격일' : '매' + iv + '일');
+  }
+  if(t === 'weekly'){
+    var ivw = rep.interval || 1;
+    var ds = (rep.days && rep.days.length ? rep.days.slice() : [dowOf(ev.date)]).sort(function(a, b){ return a - b; });
+    return (ivw === 1 ? '매주 ' : '매' + ivw + '주 ') + ds.map(function(d){ return WD_KO[d]; }).join('·');
+  }
+  if(t === 'monthly_date'){
+    var ivm = rep.interval || 1;
+    return (ivm === 1 ? '매월 ' : '매' + ivm + '개월 ') + p.d + '일';
+  }
+  if(t === 'monthly_weekday'){
+    var wd = (rep.weekday >= 0) ? rep.weekday : dowOf(ev.date);
+    return '매월 ' + (REP_ORD_LABELS[String(rep.weekOrd || 1)] || '첫째') + ' ' + WD_KO[wd] + '요일';
+  }
+  if(t === 'yearly_solar'){
+    var ivy = rep.interval || 1;
+    return (ivy === 1 ? '매년 ' : ivy + '년마다 ') + p.m + '월 ' + p.d + '일';
+  }
+  if(t === 'yearly_lunar'){
+    var md = String(ev.lunarMD || '');
+    var bits = md.split('.');
+    if(bits.length === 2 && bits[1]){
+      var mRaw = bits[0];
+      var mLbl = mRaw.charAt(0) === '윤' ? ('윤' + (+mRaw.slice(1)) + '월') : ((+mRaw) + '월');
+      return '매년 음력 ' + mLbl + ' ' + (+bits[1]) + '일';
+    }
+    return '매년 음력';
+  }
+  return '';
+}
+function repeatSummary(ev){
+  if(!ev || !ev.repeat) return '';
+  var s = repeatRuleText(ev) + ' 반복';
+  if(ev.repeat.until) s += ' · ' + ev.repeat.until + '까지';
+  return s;
+}
+/* ds 가 이 반복 일정의 발생일인가? (시작일 포함 · until/예외일 제외) */
+function repeatOccursOn(ev, rep, ds){
+  if(!rep || ds < ev.date) return false;
+  if(rep.until && ds > rep.until) return false;
+  if(rep.exceptions && rep.exceptions.indexOf(ds) >= 0) return false;
+  if(ds === ev.date) return true;
+  var p = parseYmd(ds), p0 = parseYmd(ev.date);
+  var t = rep.type;
+  if(t === 'daily'){
+    return diffDays(ev.date, ds) % (rep.interval || 1) === 0;
+  }
+  if(t === 'weekly'){
+    var days = rep.days || [];
+    if(days.indexOf(dowOf(ds)) < 0) return false;
+    var weeks = Math.floor(diffDays(ev.date, ds) / 7);
+    return weeks % (rep.interval || 1) === 0;
+  }
+  var monthsDiff = (p.y - p0.y) * 12 + (p.m - p0.m);
+  if(t === 'monthly_date'){
+    if(monthsDiff < 0 || monthsDiff % (rep.interval || 1) !== 0) return false;
+    return p.d === Math.min(p0.d, daysInMonth(p.y, p.m)); /* 31일 → 없는 달은 말일로 클램프 */
+  }
+  if(t === 'monthly_weekday'){
+    if(monthsDiff < 0 || monthsDiff % (rep.interval || 1) !== 0) return false;
+    var wd = (rep.weekday >= 0) ? rep.weekday : dowOf(ev.date);
+    return p.d === nthWeekdayOfMonth(p.y, p.m, wd, rep.weekOrd || 1);
+  }
+  if(t === 'yearly_solar'){
+    if((p.y - p0.y) % (rep.interval || 1) !== 0) return false;
+    if(p.m !== p0.m) return false;
+    return p.d === Math.min(p0.d, daysInMonth(p.y, p0.m)); /* 2/29 → 평년 2/28 */
+  }
+  if(t === 'yearly_lunar'){
+    var lm = lunarOf(ds);
+    return !!(lm && ev.lunarMD && lm.md === ev.lunarMD);
+  }
+  return false;
+}
+
 /* ---------- data store ---------- */
 var events = new Map();
 var deletedSeeds = {};
@@ -24179,6 +24360,14 @@ function normalizeEvent(e){
     source: String(e.source || '직접 추가'),
     highlight: String(e.highlight || '')
   };
+  var rep = normalizeRepeat(e.repeat, r.date);
+  if(!rep && r.lunarRepeat) rep = { type: 'yearly_lunar' };
+  if(rep && Array.isArray(e.repeatExceptions)){ /* 호환: 최상위 repeatExceptions 배열도 합친다 */
+    var ex = rep.exceptions ? rep.exceptions.slice() : [];
+    e.repeatExceptions.forEach(function(d){ if(DATE_RE.test(d) && ex.indexOf(d) < 0) ex.push(d); });
+    if(ex.length){ ex.sort(); rep.exceptions = ex; }
+  }
+  if(rep){ r.repeat = rep; r.lunarRepeat = (rep.type === 'yearly_lunar'); }
   if(r.lunarRepeat && !r.lunarMD){
     var lm = lunarOf(r.date);
     if(lm) r.lunarMD = lm.md;
@@ -24242,10 +24431,12 @@ function cmpEvents(a, b){
 
 function occurrencesForDate(ds){
   var out = [];
-  var lm = lunarOf(ds);
   events.forEach(function(ev){
-    if(ev.date === ds){ out.push({ ev: ev, occ: false }); }
-    else if(ev.lunarRepeat && ev.lunarMD && lm && lm.md === ev.lunarMD){ out.push({ ev: ev, occ: true }); }
+    if(!ev.repeat){
+      if(ev.date === ds) out.push({ ev: ev, occ: false });
+    } else if(repeatOccursOn(ev, ev.repeat, ds)){
+      out.push({ ev: ev, occ: ds !== ev.date });
+    }
   });
   out.sort(function(a, b){ return cmpEvents(a.ev, b.ev); });
   return out;
@@ -24264,6 +24455,8 @@ var state = {
   editId: null,
   formSticker: '',
   formCat: '개인',
+  formRep: null,
+  formDate: '',
   pendingDel: null
 };
 
@@ -24372,7 +24565,7 @@ function renderCalendar(){
 }
 
 /* ---------- detail ---------- */
-function eventCardHTML(ev, occ){
+function eventCardHTML(ev, occ, occDate){
   var icon = ev.sticker
     ? '<span class="evemoji" aria-hidden="true">' + renderStickerHTML(ev.sticker) + '</span>'
     : '<span class="evemoji no" aria-hidden="true"><svg class="glyph" aria-hidden="true"><use href="#glyph-calendar"></use></svg></span>';
@@ -24380,15 +24573,24 @@ function eventCardHTML(ev, occ){
   var metaHtml = '<span class="mi"><svg class="glyph" aria-hidden="true"><use href="#glyph-clock"></use></svg>' + esc(timeTxt) + '</span>';
   if(ev.location) metaHtml += '<span class="mi"><svg class="glyph" aria-hidden="true"><use href="#glyph-map-pin"></use></svg>' + esc(ev.location) + '</span>';
   var tags = '<span class="cat"><i class="dot ' + (CAT_CLASS[ev.category] || 'cat-etc') + '"></i>' + esc(ev.category) + '</span>';
-  if(ev.lunarRepeat){
-    tags += '<span class="tag"><svg class="glyph" aria-hidden="true"><use href="#glyph-repeat"></use></svg>매년 음력 ' + esc(ev.lunarMD) + (occ ? ' · 반복 표시' : '') + '</span>';
+  if(ev.repeat){
+    var repTxt = repeatRuleText(ev);
+    tags += '<span class="tag rep" aria-label="반복 일정: ' + escAttr(repTxt) + '" title="' + escAttr(repeatSummary(ev)) + '"><svg class="glyph" aria-hidden="true"><use href="#glyph-repeat"></use></svg>' + esc(repTxt) + (occ ? ' · 반복' : '') + '</span>';
   }
   if(ev.source) tags += '<span class="srcline">' + esc(ev.source) + '</span>';
   var acts;
   if(state.pendingDel === ev.id){
-    acts = '<div class="confirm"><span>이 일정을 삭제할까요?</span>' +
-      '<button type="button" class="ebtn" data-act="cancelDel">취소</button>' +
-      '<button type="button" class="ebtn solid-danger" data-act="doDel" data-id="' + escAttr(ev.id) + '">삭제</button></div>';
+    if(ev.repeat){
+      var skipDate = occDate || ev.date;
+      acts = '<div class="confirm"><span>반복 일정이에요. 이 날만 뺄까요, 전체를 삭제할까요?</span>' +
+        '<button type="button" class="ebtn" data-act="cancelDel">취소</button>' +
+        '<button type="button" class="ebtn" data-act="skipOcc" data-id="' + escAttr(ev.id) + '" data-date="' + escAttr(skipDate) + '">이 날만 빼기</button>' +
+        '<button type="button" class="ebtn solid-danger" data-act="doDel" data-id="' + escAttr(ev.id) + '">전체 반복 삭제</button></div>';
+    } else {
+      acts = '<div class="confirm"><span>이 일정을 삭제할까요?</span>' +
+        '<button type="button" class="ebtn" data-act="cancelDel">취소</button>' +
+        '<button type="button" class="ebtn solid-danger" data-act="doDel" data-id="' + escAttr(ev.id) + '">삭제</button></div>';
+    }
   } else {
     acts = '<div class="evacts">' +
       '<button type="button" class="ebtn' + (ev.kept ? ' on' : '') + '" data-act="' + (ev.kept ? 'unkeep' : 'keep') + '" data-id="' + escAttr(ev.id) + '" aria-pressed="' + (ev.kept ? 'true' : 'false') + '"><svg class="glyph" aria-hidden="true"><use href="#glyph-bookmark"></use></svg>' + (ev.kept ? '보관됨' : '보관') + '</button>' +
@@ -24432,7 +24634,7 @@ function renderDetail(){
     return '<button type="button" class="sbtn' + (on ? ' on' : '') + '" data-sticker="' + escAttr(s) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="날짜 스티커 ' + escAttr(stickerLabel(s)) + '">' + renderStickerHTML(s) + '</button>';
   }).join('');
   var evHtml;
-  if(occ.length){ evHtml = occ.map(function(o){ return eventCardHTML(o.ev, o.occ); }).join(''); }
+  if(occ.length){ evHtml = occ.map(function(o){ return eventCardHTML(o.ev, o.occ, ds); }).join(''); }
   else { evHtml = '<div class="dayempty">이 날에는 일정이 없어요.<br>스티커를 달거나 새 일정을 추가해 보세요.</div>'; }
   detailPanel.innerHTML =
     '<div class="dhead">' +
@@ -24460,11 +24662,19 @@ function keepRowHTML(ev){
   var meta = [timeTxt];
   if(ev.location) meta.push(ev.location);
   meta.push(ev.category);
+  if(ev.repeat) meta.push(repeatSummary(ev));
   var acts;
   if(state.pendingDel === ev.id){
-    acts = '<div class="confirm"><span>이 일정을 삭제할까요?</span>' +
-      '<button type="button" class="ebtn" data-act="cancelDel">취소</button>' +
-      '<button type="button" class="ebtn solid-danger" data-act="doDel" data-id="' + escAttr(ev.id) + '">삭제</button></div>';
+    if(ev.repeat){
+      acts = '<div class="confirm"><span>반복 일정이에요. 이 날만 뺄까요, 전체를 삭제할까요?</span>' +
+        '<button type="button" class="ebtn" data-act="cancelDel">취소</button>' +
+        '<button type="button" class="ebtn" data-act="skipOcc" data-id="' + escAttr(ev.id) + '" data-date="' + escAttr(ev.date) + '">이 날만 빼기</button>' +
+        '<button type="button" class="ebtn solid-danger" data-act="doDel" data-id="' + escAttr(ev.id) + '">전체 반복 삭제</button></div>';
+    } else {
+      acts = '<div class="confirm"><span>이 일정을 삭제할까요?</span>' +
+        '<button type="button" class="ebtn" data-act="cancelDel">취소</button>' +
+        '<button type="button" class="ebtn solid-danger" data-act="doDel" data-id="' + escAttr(ev.id) + '">삭제</button></div>';
+    }
   } else {
     acts = '<div class="kacts">' +
       '<button type="button" class="ebtn on" data-act="unkeep" data-id="' + escAttr(ev.id) + '" aria-pressed="true"><svg class="glyph" aria-hidden="true"><use href="#glyph-bookmark"></use></svg>보관 해제</button>' +
@@ -24509,7 +24719,10 @@ function haystack(ev){
     p.y + '년 ' + p.m + '월 ' + p.d + '일', p.m + '월 ' + p.d + '일', WD_FULL[dow], WD_KO[dow] + '요일',
     ev.time, ev.endTime];
   if(lm){ bits.push('음력 ' + lm.label, '음 ' + lm.md, lm.md); }
-  if(ev.lunarRepeat){ bits.push('매년 음력 반복', '음력반복'); }
+  if(ev.repeat){
+    bits.push(repeatSummary(ev), repeatRuleText(ev), '반복', '반복 일정');
+    if(ev.repeat.type === 'yearly_lunar'){ bits.push('매년 음력 반복', '음력반복'); }
+  }
   return bits.join(' ').toLowerCase();
 }
 
@@ -24521,7 +24734,7 @@ function allRowHTML(ev){
   var meta = [timeTxt];
   if(ev.location) meta.push(ev.location);
   meta.push(ev.category);
-  if(ev.lunarRepeat) meta.push('매년 음력 ' + (ev.lunarMD || ''));
+  if(ev.repeat) meta.push(repeatSummary(ev));
   var keepmark = ev.kept ? '<span class="keepmark"><svg class="glyph" aria-hidden="true"><use href="#glyph-bookmark"></use></svg>보관됨</span>' : '';
   return '<button type="button" class="orow" data-act="goto" data-date="' + ev.date + '">' +
     '<span class="odate">' + esc(dateLine) + '</span>' +
@@ -24615,7 +24828,21 @@ function toggleDateSticker(s){
   renderAll();
 }
 
-function handleEventAction(act, id){
+/* 반복 일정 「이 날만 빼기」: repeat.exceptions[ds] 에 추가 */
+function skipOccurrence(id, ds){
+  var ev = events.get(id);
+  if(!ev || !ev.repeat || !ds || !DATE_RE.test(ds)) return;
+  var ex = ev.repeat.exceptions ? ev.repeat.exceptions.slice() : [];
+  if(ex.indexOf(ds) < 0) ex.push(ds);
+  ex.sort();
+  ev.repeat.exceptions = ex;
+  saveEvent(ev);
+  state.pendingDel = null;
+  showToast('이 날만 반복에서 뺐어요');
+  renderAll();
+}
+
+function handleEventAction(act, id, dateArg){
   if(act === 'keep'){
     var ev = events.get(id);
     if(ev){ ev.kept = true; saveEvent(ev); showToast('보관함에 넣었어요'); renderAll(); }
@@ -24631,6 +24858,8 @@ function handleEventAction(act, id){
   } else if(act === 'cancelDel'){
     state.pendingDel = null;
     renderAll();
+  } else if(act === 'skipOcc'){
+    skipOccurrence(id, dateArg);
   } else if(act === 'doDel'){
     deleteEvent(id);
     state.pendingDel = null;
@@ -24786,6 +25015,129 @@ function renderFormCats(){
   }).join('');
 }
 
+/* ---------- 반복 입력 UI (sheet) ---------- */
+function defaultFormRep(dateStr){
+  var dw = dowOf(dateStr);
+  return { type:'none', interval:1, days:[dw], weekOrd:autoWeekOrd(dateStr), weekday:dw, untilMode:'none', until:'' };
+}
+function formRepFromEvent(ev, dateStr){
+  var fr = defaultFormRep(dateStr);
+  if(!ev) return fr;
+  var rep = ev.repeat;
+  if(!rep && ev.lunarRepeat) rep = { type:'yearly_lunar' };
+  if(!rep) return fr;
+  fr.type = rep.type;
+  fr.interval = rep.interval || 1;
+  if(rep.type === 'weekly' && rep.days && rep.days.length) fr.days = rep.days.slice().sort(function(a, b){ return a - b; });
+  if(rep.type === 'monthly_weekday'){
+    fr.weekday = (rep.weekday >= 0) ? rep.weekday : dowOf(dateStr);
+    fr.weekOrd = rep.weekOrd || autoWeekOrd(dateStr);
+  }
+  if(rep.until){ fr.untilMode = 'date'; fr.until = rep.until; }
+  return fr;
+}
+function clampUntilDefault(ds){
+  var p = parseYmd(ds);
+  var t = ymd(p.y + 1, p.m, Math.min(p.d, daysInMonth(p.y + 1, p.m)));
+  return t > '2028-12-31' ? '2028-12-31' : t;
+}
+function buildFormRepObject(){
+  var fr = state.formRep;
+  if(!fr || fr.type === 'none') return null;
+  var dateStr = $('fDate').value || state.sel;
+  var out = { type: fr.type };
+  if(fr.type === 'daily') out.interval = clampInt(fr.interval, 1, 30, 1);
+  if(fr.type === 'weekly'){
+    out.interval = clampInt(fr.interval, 1, 12, 1);
+    var days = fr.days.slice();
+    if(!days.length) days = [dowOf(dateStr)];
+    days.sort(function(a, b){ return a - b; });
+    out.days = days;
+  }
+  if(fr.type === 'monthly_weekday'){
+    out.weekOrd = fr.weekOrd;
+    out.weekday = (fr.weekday >= 0 && fr.weekday <= 6) ? fr.weekday : dowOf(dateStr);
+  }
+  if(fr.untilMode === 'date' && fr.until) out.until = fr.until;
+  return out;
+}
+function updateRepPreview(){
+  var pv = $('fRepPreview');
+  var fr = state.formRep;
+  if(!fr || fr.type === 'none'){ pv.hidden = true; pv.textContent = ''; return; }
+  var dateStr = $('fDate').value || state.sel;
+  var rep = buildFormRepObject();
+  var lm = lunarOf(dateStr);
+  pv.hidden = false;
+  pv.textContent = '↻ ' + repeatSummary({ date: dateStr, lunarMD: lm ? lm.md : '', repeat: rep });
+}
+function renderFormRepeat(){
+  var fr = state.formRep || defaultFormRep($('fDate').value || state.sel);
+  var dateStr = $('fDate').value || state.sel;
+  var types = [['none','없음'], ['daily','매일'], ['weekly','매주'], ['monthly_date','매월'], ['yearly_solar','매년 (양력)'], ['yearly_lunar','매년 (음력)']];
+  $('fRepTypes').innerHTML = types.map(function(t){
+    var on = (fr.type === t[0]) || (t[0] === 'monthly_date' && fr.type === 'monthly_weekday');
+    return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-reptype="' + t[0] + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + t[1] + '</button>';
+  }).join('');
+  var html = '';
+  if(fr.type === 'daily'){
+    html = '<div class="repRow"><div class="repStepper">' +
+      '<button type="button" class="stepbtn" data-repstep="-1" aria-label="반복 간격 줄이기">−</button>' +
+      '<span class="stepval" id="fRepStepVal">' + (fr.interval === 1 ? '매일' : (fr.interval === 2 ? '격일 (2일마다)' : fr.interval + '일마다')) + '</span>' +
+      '<button type="button" class="stepbtn" data-repstep="1" aria-label="반복 간격 늘이기">+</button></div>' +
+      '<div class="chips"><button type="button" class="chip' + (fr.interval === 1 ? ' on' : '') + '" data-repinterval="1">매일</button>' +
+      '<button type="button" class="chip' + (fr.interval === 2 ? ' on' : '') + '" data-repinterval="2">격일</button></div></div>';
+  } else if(fr.type === 'weekly'){
+    html = '<div class="repRow"><div class="repStepper">' +
+      '<button type="button" class="stepbtn" data-repstep="-1" aria-label="반복 간격 줄이기">−</button>' +
+      '<span class="stepval" id="fRepStepVal">' + (fr.interval === 1 ? '매주' : fr.interval + '주마다') + '</span>' +
+      '<button type="button" class="stepbtn" data-repstep="1" aria-label="반복 간격 늘이기">+</button></div></div>' +
+      '<div class="wdchips" role="group" aria-label="반복 요일">' + WD_KO.map(function(w, i){
+        var on = fr.days.indexOf(i) >= 0;
+        return '<button type="button" class="wdchip' + (on ? ' on' : '') + '" data-repday="' + i + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + WD_FULL[i] + '">' + w + '</button>';
+      }).join('') + '</div>';
+  } else if(fr.type === 'monthly_date' || fr.type === 'monthly_weekday'){
+    var p = parseYmd(dateStr);
+    html = '<div class="chips" role="group" aria-label="매월 반복 방식">' +
+      '<button type="button" class="chip' + (fr.type === 'monthly_date' ? ' on' : '') + '" data-repmode="monthly_date" aria-pressed="' + (fr.type === 'monthly_date' ? 'true' : 'false') + '">같은 날짜</button>' +
+      '<button type="button" class="chip' + (fr.type === 'monthly_weekday' ? ' on' : '') + '" data-repmode="monthly_weekday" aria-pressed="' + (fr.type === 'monthly_weekday' ? 'true' : 'false') + '">N번째 요일</button></div>';
+    if(fr.type === 'monthly_date'){
+      html += '<p class="repNote">시작일 기준 <b>매월 ' + p.d + '일</b>' + (p.d > 28 ? ' · 그 달에 없는 날은 말일로 맞춰요' : '') + '</p>';
+    } else {
+      html += '<div class="chips" role="group" aria-label="몇 번째 요일">' + [1, 2, 3, 4, 5, -1].map(function(o){
+        var on = fr.weekOrd === o;
+        return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-repord="' + o + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + REP_ORD_LABELS[String(o)] + '</button>';
+      }).join('') + '</div>';
+      var auto = (fr.weekOrd === autoWeekOrd(dateStr) && fr.weekday === dowOf(dateStr));
+      html += '<p class="repNote">' + WD_KO[fr.weekday] + '요일 기준 · <b>' + repeatRuleText({ date: dateStr, repeat: { type: 'monthly_weekday', weekOrd: fr.weekOrd, weekday: fr.weekday } }) + '</b>' + (auto ? ' (시작일에서 자동 계산)' : '') + '</p>';
+    }
+  } else if(fr.type === 'yearly_solar'){
+    var p3 = parseYmd(dateStr);
+    html = '<p class="repNote">시작일 기준 <b>매년 ' + p3.m + '월 ' + p3.d + '일</b>' + (p3.m === 2 && p3.d === 29 ? ' · 윤년이 아닌 해에는 2월 28일로 맞춰요' : '') + '</p>';
+  } else if(fr.type === 'yearly_lunar'){
+    var lm = lunarOf(dateStr);
+    html = '<p class="repNote">시작일 기준 <b>매년 음력 ' + esc(lm ? lm.label : '') + '</b> · 음력 같은 날을 해마다 찾아요</p>';
+  }
+  var optEl = $('fRepOpts');
+  optEl.innerHTML = html;
+  optEl.hidden = fr.type === 'none';
+  var untilChips = $('fRepUntilChips');
+  var showUntil = fr.type !== 'none';
+  untilChips.hidden = !showUntil;
+  untilChips.innerHTML = '<button type="button" class="chip' + (fr.untilMode !== 'date' ? ' on' : '') + '" data-repuntil="none" aria-pressed="' + (fr.untilMode !== 'date' ? 'true' : 'false') + '">계속 반복</button>' +
+    '<button type="button" class="chip' + (fr.untilMode === 'date' ? ' on' : '') + '" data-repuntil="date" aria-pressed="' + (fr.untilMode === 'date' ? 'true' : 'false') + '">특정 날짜까지</button>';
+  var untilEl = $('fRepUntil');
+  var showDate = showUntil && fr.untilMode === 'date';
+  untilEl.hidden = !showDate;
+  if(showDate){
+    untilEl.min = dateStr;
+    if(!fr.until || fr.until < dateStr) fr.until = clampUntilDefault(dateStr);
+    untilEl.value = fr.until;
+  }
+  updateRepPreview();
+  $('fLunar').checked = fr.type === 'yearly_lunar';
+}
+
 function openSheet(ev){
   state.editId = ev ? ev.id : null;
   state.formSticker = ev ? (ev.sticker || '') : '';
@@ -24797,13 +25149,17 @@ function openSheet(ev){
   $('fEnd').value = ev ? (ev.endTime || '') : '';
   $('fLoc').value = ev ? (ev.location || '') : '';
   $('fNote').value = ev ? (ev.note || '') : '';
-  $('fLunar').checked = ev ? !!ev.lunarRepeat : false;
+  var baseDate = $('fDate').value || state.sel;
+  state.formRep = formRepFromEvent(ev, baseDate);
+  state.formDate = baseDate;
+  $('fLunar').checked = state.formRep.type === 'yearly_lunar';
   $('fKeep').checked = ev ? !!ev.kept : false;
   var errEl = $('fErr');
   errEl.hidden = true;
   errEl.textContent = '제목을 입력해 주세요.';
   renderFormStickers();
   renderFormCats();
+  renderFormRepeat();
   clearTimeout(sheetCloseTimer);
   sheetBackdrop.hidden = false;
   sheet.hidden = false;
@@ -24825,8 +25181,21 @@ function closeSheet(){
   sheetCloseTimer = setTimeout(function(){
     sheet.hidden = true;
     sheetBackdrop.hidden = true;
+    try{
+      $('fRepTypes').innerHTML = '';
+      $('fRepOpts').innerHTML = '';
+      $('fRepOpts').hidden = true;
+      $('fRepUntilChips').innerHTML = '';
+      $('fRepUntilChips').hidden = true;
+      $('fRepUntil').value = '';
+      $('fRepUntil').hidden = true;
+      $('fRepPreview').textContent = '';
+      $('fRepPreview').hidden = true;
+    }catch(e){}
   }, 220);
   state.editId = null;
+  state.formRep = null;
+  state.formDate = '';
 }
 
 function onSubmit(e){
@@ -24848,6 +25217,15 @@ function onSubmit(e){
   errEl.hidden = true;
   var wasEdit = !!state.editId;
   var prev = wasEdit ? events.get(state.editId) : null;
+  var repObj = buildFormRepObject();
+  if(repObj && repObj.until && repObj.until < date){
+    errEl.textContent = '반복 종료일은 시작일보다 빠를 수 없어요.';
+    errEl.hidden = false;
+    return;
+  }
+  if(repObj && prev && prev.repeat && prev.repeat.exceptions && prev.repeat.exceptions.length){
+    repObj.exceptions = prev.repeat.exceptions.slice();
+  }
   var timeVal = $('fTime').value || '';
   var ev = normalizeEvent({
     id: wasEdit ? state.editId : ('ev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)),
@@ -24860,8 +25238,9 @@ function onSubmit(e){
     sticker: state.formSticker || '',
     category: state.formCat || '기타',
     kept: !!$('fKeep').checked,
-    lunarRepeat: !!$('fLunar').checked,
+    lunarRepeat: !!(repObj && repObj.type === 'yearly_lunar'),
     lunarMD: '',
+    repeat: repObj,
     source: prev && prev.source ? prev.source : '직접 추가',
     highlight: prev && prev.highlight ? prev.highlight : ''
   });
@@ -24926,7 +25305,7 @@ function buildICS(){
     var metaBits = [];
     if(ev.category) metaBits.push('분류: ' + ev.category);
     if(ev.source) metaBits.push('출처: ' + ev.source);
-    if(ev.lunarRepeat) metaBits.push('매년 음력 반복' + (ev.lunarMD ? ' (음력 ' + ev.lunarMD + ')' : ''));
+    if(ev.repeat) metaBits.push('반복: ' + repeatSummary(ev));
     if(metaBits.length) desc.push(metaBits.join(' · '));
     if(desc.length) lines.push('DESCRIPTION:' + escICS(desc.join('\n')));
     lines.push('END:VEVENT');
@@ -24957,7 +25336,7 @@ function bind(){
     if(!actEl) return;
     var act = actEl.getAttribute('data-act');
     if(act === 'add'){ openSheet(null); return; }
-    handleEventAction(act, actEl.getAttribute('data-id'));
+    handleEventAction(act, actEl.getAttribute('data-id'), actEl.getAttribute('data-date'));
   });
 
   keepListEl.addEventListener('click', function(e){
@@ -24965,7 +25344,7 @@ function bind(){
     if(gotoEl){ jumpTo(gotoEl.getAttribute('data-date')); return; }
     var actEl = e.target.closest('[data-act]');
     if(!actEl) return;
-    handleEventAction(actEl.getAttribute('data-act'), actEl.getAttribute('data-id'));
+    handleEventAction(actEl.getAttribute('data-act'), actEl.getAttribute('data-id'), actEl.getAttribute('data-date'));
   });
 
   allResultsEl.addEventListener('click', function(e){
@@ -25022,6 +25401,89 @@ function bind(){
     if(!b) return;
     state.formCat = b.getAttribute('data-fcat') || '개인';
     renderFormCats();
+  });
+
+  /* ---------- 반복 입력 컨트롤 ---------- */
+  $('fRepTypes').addEventListener('click', function(e){
+    var b = e.target.closest('[data-reptype]');
+    if(!b || !state.formRep) return;
+    var fr = state.formRep;
+    var t = b.getAttribute('data-reptype');
+    var dateStr = $('fDate').value || state.sel;
+    var prevType = fr.type;
+    fr.type = t;
+    if(t === 'daily'){
+      fr.interval = (prevType === 'daily') ? clampInt(fr.interval, 1, 30, 1) : 1;
+    }
+    if(t === 'weekly'){
+      fr.interval = (prevType === 'weekly') ? clampInt(fr.interval, 1, 12, 1) : 1;
+      if(prevType !== 'weekly' || !fr.days || !fr.days.length) fr.days = [dowOf(dateStr)];
+    }
+    if(t === 'monthly_weekday'){ fr.weekday = dowOf(dateStr); fr.weekOrd = autoWeekOrd(dateStr); }
+    renderFormRepeat();
+  });
+  $('fRepOpts').addEventListener('click', function(e){
+    var fr = state.formRep;
+    if(!fr) return;
+    var step = e.target.closest('[data-repstep]');
+    if(step){
+      var d = +step.getAttribute('data-repstep');
+      fr.interval = clampInt((fr.interval || 1) + d, 1, fr.type === 'daily' ? 30 : 12, 1);
+      renderFormRepeat(); return;
+    }
+    var pre = e.target.closest('[data-repinterval]');
+    if(pre){ fr.interval = clampInt(pre.getAttribute('data-repinterval'), 1, 30, 1); renderFormRepeat(); return; }
+    var day = e.target.closest('[data-repday]');
+    if(day){
+      var wd = +day.getAttribute('data-repday');
+      var idx = fr.days.indexOf(wd);
+      if(idx >= 0){
+        if(fr.days.length <= 1){ showToast('요일은 하나 이상 골라야 해요'); return; }
+        fr.days.splice(idx, 1);
+      } else fr.days.push(wd);
+      fr.days.sort(function(a, b){ return a - b; });
+      renderFormRepeat(); return;
+    }
+    var mode = e.target.closest('[data-repmode]');
+    if(mode){
+      fr.type = mode.getAttribute('data-repmode');
+      var ds = $('fDate').value || state.sel;
+      if(fr.type === 'monthly_weekday'){ fr.weekday = dowOf(ds); fr.weekOrd = autoWeekOrd(ds); }
+      renderFormRepeat(); return;
+    }
+    var ord = e.target.closest('[data-repord]');
+    if(ord){ fr.weekOrd = +ord.getAttribute('data-repord'); renderFormRepeat(); return; }
+  });
+  $('fRepUntilChips').addEventListener('click', function(e){
+    var b = e.target.closest('[data-repuntil]');
+    if(!b || !state.formRep) return;
+    state.formRep.untilMode = b.getAttribute('data-repuntil') === 'date' ? 'date' : 'none';
+    renderFormRepeat();
+  });
+  $('fRepUntil').addEventListener('change', function(){
+    if(!state.formRep) return;
+    state.formRep.until = $('fRepUntil').value || '';
+    updateRepPreview();
+  });
+  $('fDate').addEventListener('change', function(){
+    var fr = state.formRep;
+    if(!fr) return;
+    var ds = $('fDate').value;
+    if(!ds) return;
+    var prevDate = state.formDate || ds;
+    /* 요일을 직접 여러 개 고르지 않은 기본 상태면 새 시작일의 요일 하나로 따라간다 */
+    if((fr.type === 'weekly' || fr.type === 'none') && fr.days.length === 1 && fr.days[0] === dowOf(prevDate)) fr.days = [dowOf(ds)];
+    if(fr.type === 'monthly_weekday'){ fr.weekday = dowOf(ds); fr.weekOrd = autoWeekOrd(ds); }
+    if(fr.untilMode === 'date' && fr.until && fr.until < ds) fr.until = clampUntilDefault(ds);
+    state.formDate = ds;
+    if(fr.type !== 'none') renderFormRepeat();
+  });
+  $('fLunar').addEventListener('change', function(){
+    var fr = state.formRep;
+    if(!fr) return;
+    if($('fLunar').checked) fr.type = 'yearly_lunar';
+    else if(fr.type === 'yearly_lunar') fr.type = 'none';
+    renderFormRepeat();
   });
 
   $('evForm').addEventListener('submit', onSubmit);
