@@ -124,16 +124,16 @@ h1,h2,h3,p{ margin:0; }
 .grid{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
 .cell{
   position:relative; display:flex; flex-direction:column; align-items:center;
-  min-height:62px; padding:5px 1px 4px; border-radius:12px; overflow:hidden;
+  min-height:82px; padding:5px 1px 4px; border-radius:12px; overflow:hidden;
   color:var(--text); background:transparent; text-align:center;
   transition:transform .12s ease-out, background-color .15s ease-out;
 }
 .cell.blank{ pointer-events:none; }
 .cell:active{ transform:scale(.95); }
-.ctop{ width:100%; display:flex; align-items:center; justify-content:space-between; gap:1px; padding:0 2px; min-height:22px; }
+.ctop{ width:100%; display:flex; align-items:center; justify-content:space-between; gap:1px; padding:0 1px; min-height:22px; }
 .dnum{
   font-size:16px; font-weight:600; line-height:22px; min-width:20px; text-align:center;
-  border-radius:999px; padding:0 2px; white-space:nowrap; flex:none;
+  border-radius:999px; padding:0 1px; white-space:nowrap; flex:none;
 }
 .cell.sun .dnum{ color:var(--sun); }
 .cell.sat .dnum{ color:var(--sat); }
@@ -154,7 +154,7 @@ h1,h2,h3,p{ margin:0; }
 .clabel.term{ color:var(--term); }
 .clabel.sp{ color:var(--moon); }
 .cell.sel{ background:var(--key); }
-.cell.sel .dnum, .cell.sel .lunar, .cell.sel .clabel, .cell.sel .cemoji .cdot, .cell.sel .cemoji .cmore{ color:var(--on-key); }
+.cell.sel .dnum, .cell.sel .lunar, .cell.sel .clabel, .cell.sel .cemoji .cdot, .cell.sel .cemoji .cmore, .cell.sel .cmore2{ color:var(--on-key); }
 .cell.sel.today .dnum{ background:var(--on-key); color:var(--key); }
 
 /* ---------- 겨울방학 영어수업 강조 (고대비 박스) ---------- */
@@ -170,6 +170,35 @@ h1,h2,h3,p{ margin:0; }
   .evchip{ box-shadow:0 0 0 1px rgb(255 255 255 / .45); }
   .evchip.changed{ box-shadow:0 0 0 1px rgb(255 255 255 / .55); }
 }
+
+/* ---------- 맞춤 3D 스티커 (CUSTOM_STICKERS · data URI) ---------- */
+.cstk{
+  display:inline-block; width:1.2em; height:1.2em; object-fit:contain; vertical-align:middle;
+  flex:none; pointer-events:none; user-select:none; -webkit-user-drag:none;
+}
+.cemoji .cstk{ width:12px; height:12px; vertical-align:-2px; margin-left:1px; }
+.sbtn .cstk{ width:30px; height:30px; }
+.evemoji .cstk{ width:26px; height:26px; }
+.ke .cstk{ width:18px; height:18px; vertical-align:-3px; }
+
+/* ---------- 날짜 칸 일정 제목 글자 칩 (누르지 않고도 보이게) ---------- */
+.evpill{
+  display:block; width:100%; margin-top:2px; padding:1px 3px 1px; border-radius:5px;
+  font-size:9px; line-height:1.25; font-weight:600; letter-spacing:-.02em; text-align:center;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  background:#E5E7EB; color:#374151;
+}
+.evpill.cat-personal{ background:#EDE9FE; color:#5B21B6; }
+.evpill.cat-school{ background:#DBEAFE; color:#1D4ED8; }
+.evpill.cat-travel{ background:#CCFBF1; color:#0F766E; }
+.evpill.cat-birthday{ background:#FCE7F3; color:#BE185D; }
+.evpill.cat-publish{ background:#FEF3C7; color:#B45309; }
+.evpill.cat-etc{ background:#E5E7EB; color:#374151; }
+.cell.sel .evpill{ box-shadow:0 0 0 1px rgb(255 255 255 / .35); }
+@media (prefers-color-scheme: dark){
+  .cell.sel .evpill{ box-shadow:0 0 0 1px rgb(0 0 0 / .25); }
+}
+.cmore2{ display:block; margin-top:1px; font-size:8.5px; line-height:1.1; font-weight:800; color:var(--quiet); letter-spacing:0; }
 .evtitle.hl-dark, .evtitle.hl-changed{
   display:inline-block; max-width:100%; padding:5px 10px; border-radius:8px;
   color:#FFFFFF; font-weight:800; letter-spacing:-.01em;
@@ -24043,12 +24072,35 @@ var WD_KO = ['일','월','화','수','목','금','토'];
 var WD_FULL = ['일요일','월요일','화요일','수요일','목요일','금요일','토요일'];
 var STEMS = '갑을병정무기경신임계';
 var BRANCHES = '자축인묘진사오미신유술해';
-var STICKERS = ['🎂','🚄','🚌','✈️','🏫','📚','🎵','⛳','💊','🍽️','💰','⭐','❤️','🎉','📞','🏠'];
+var STICKERS = ['🎂','🚄','🚌','✈️','🏫','📚','🎵','⛳','💊','🍽️','💰','⭐','❤️','🎉','📞','🏠','custom:hospital'];
 var CATS = ['개인','학교','여행','생일','출판','기타'];
 var CAT_CLASS = {'개인':'cat-personal','학교':'cat-school','여행':'cat-travel','생일':'cat-birthday','출판':'cat-publish','기타':'cat-etc'};
 var FILTERS = ['전체','보관됨','여행','생일','학교','출판','음력반복'];
 var MIN_IDX = 1965 * 12 + 0;  /* 1965년 1월 */
 var MAX_IDX = 2028 * 12 + 11; /* 2028년 12월 */
+var MAX_CELL_CHIPS = 3; /* 날짜 칸에 보여 줄 일정 글자 칩 최대 개수(넘으면 +N) */
+
+/* ---------- 맞춤 3D 스티커 (data URI) · tools/embed_custom_stickers.py 가 갱신 ---------- */
+/* CUSTOM_STICKERS:BEGIN (tools/embed_custom_stickers.py 가 갱신) */
+var CUSTOM_STICKERS = {
+  'hospital': { id: 'custom:hospital', label: "병원", emoji: "🏥", size: 96, bytes: 3296, src: 'data:image/webp;base64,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' }
+};
+/* CUSTOM_STICKERS:END */
+function customSticker(s){
+  if(typeof s !== 'string' || s.indexOf('custom:') !== 0) return null;
+  var k = s.slice(7);
+  return has(CUSTOM_STICKERS, k) ? CUSTOM_STICKERS[k] : null;
+}
+function stickerLabel(s){ var c = customSticker(s); return c ? c.label : String(s); }
+function stickerPlainText(s){ var c = customSticker(s); return c ? (c.emoji || c.label) : String(s); }
+/* 스티커 표시 공통 헬퍼 — 이모지는 그대로, 맞춤 3D 스티커는 <img> 로 그린다 */
+function renderStickerHTML(s, cls){
+  var c = customSticker(s);
+  if(c){
+    return '<img class="cstk' + (cls ? ' ' + escAttr(cls) : '') + '" src="' + c.src + '" alt="' + escAttr(c.label) + '" draggable="false">';
+  }
+  return esc(s);
+}
 
 var SEED_EVENTS = [];
 
@@ -24230,8 +24282,12 @@ function cellEmojis(ds, occ){
   occ.forEach(function(o){ if(o.ev.sticker && arr.indexOf(o.ev.sticker) < 0) arr.push(o.ev.sticker); });
   var html = '';
   if(arr.length){
-    html += arr.slice(0, 2).map(function(s){ return '<span>' + esc(s) + '</span>'; }).join('');
-    if(arr.length > 2) html += '<span class="cmore">+' + (arr.length - 2) + '</span>';
+    /* 칸이 좌우로 잘리지 않게: 2개까지는 둘 다, 3개 이상은 앞의 1개 + "+N" */
+    if(arr.length > 2){
+      html += renderStickerHTML(arr[0]) + '<span class="cmore">+' + (arr.length - 1) + '</span>';
+    } else {
+      html += arr.map(function(s){ return renderStickerHTML(s); }).join('');
+    }
   } else if(occ.length){
     html += '<span class="cdot">●</span>';
   }
@@ -24258,12 +24314,26 @@ function cellHTML(y, m, d){
   if(hol) labelHtml = '<span class="clabel hol">' + esc(hol[0]) + '</span>';
   else if(term) labelHtml = '<span class="clabel term">' + esc(term) + '</span>';
   else if(sp) labelHtml = '<span class="clabel sp">' + esc(sp) + '</span>';
-  var chipHtml = '';
+  /* 날짜 칸 글자 칩: 겨울방학 영어(highlight)는 기존 검은/버건디 박스 그대로 먼저,
+     나머지 일정은 분류 색을 은은하게 입힌 한 줄 제목 칩으로. 칸이 넘치면 상위 3개 + "+N" */
+  var hlOcc = [], normOcc = [];
   occ.forEach(function(o){
-    if(o.occ || !o.ev.highlight) return;
-    var hc = o.ev.highlight === 'changed' ? 'changed' : 'dark';
-    chipHtml += '<span class="evchip ' + hc + '">' + esc(o.ev.title) + '</span>';
+    if(!o.occ && o.ev.highlight) hlOcc.push(o); else normOcc.push(o);
   });
+  var chipItems = hlOcc.concat(normOcc);
+  var chipShown = chipItems.slice(0, MAX_CELL_CHIPS);
+  var chipHtml = '';
+  chipShown.forEach(function(o){
+    if(!o.occ && o.ev.highlight){
+      var hc = o.ev.highlight === 'changed' ? 'changed' : 'dark';
+      chipHtml += '<span class="evchip ' + hc + '">' + esc(o.ev.title) + '</span>';
+    } else {
+      chipHtml += '<span class="evpill ' + (CAT_CLASS[o.ev.category] || 'cat-etc') + '">' + esc(o.ev.title) + '</span>';
+    }
+  });
+  if(chipItems.length > chipShown.length){
+    chipHtml += '<span class="cmore2">+' + (chipItems.length - chipShown.length) + '</span>';
+  }
   var aria = y + '년 ' + m + '월 ' + d + '일 ' + WD_FULL[dow] + (lm ? ', 음력 ' + lm.label : '') +
     (hol ? ', ' + hol[1] : '') + (term ? ', 절기 ' + term : '') + (sp ? ', ' + sp : '') + ', 일정 ' + occ.length + '개';
   return '<button type="button" class="' + cls.join(' ') + '" data-date="' + ds + '" aria-label="' + escAttr(aria) + '" aria-pressed="' + (ds === state.sel ? 'true' : 'false') + '">' +
@@ -24294,7 +24364,7 @@ function renderCalendar(){
 /* ---------- detail ---------- */
 function eventCardHTML(ev, occ){
   var icon = ev.sticker
-    ? '<span class="evemoji" aria-hidden="true">' + esc(ev.sticker) + '</span>'
+    ? '<span class="evemoji" aria-hidden="true">' + renderStickerHTML(ev.sticker) + '</span>'
     : '<span class="evemoji no" aria-hidden="true"><svg class="glyph" aria-hidden="true"><use href="#glyph-calendar"></use></svg></span>';
   var timeTxt = ev.time ? (ev.time + (ev.endTime ? ' – ' + ev.endTime : '')) : '종일';
   var metaHtml = '<span class="mi"><svg class="glyph" aria-hidden="true"><use href="#glyph-clock"></use></svg>' + esc(timeTxt) + '</span>';
@@ -24349,7 +24419,7 @@ function renderDetail(){
   var lunarLine = lm ? ('음력 ' + lm.label + (ganjiYear ? ' · ' + ganjiYear + '년' : '') + ' · ' + dayGanji(ds) + '일') : '';
   var stHtml = STICKERS.map(function(s){
     var on = curSt === s;
-    return '<button type="button" class="sbtn' + (on ? ' on' : '') + '" data-sticker="' + s + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="날짜 스티커 ' + s + '">' + s + '</button>';
+    return '<button type="button" class="sbtn' + (on ? ' on' : '') + '" data-sticker="' + escAttr(s) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="날짜 스티커 ' + escAttr(stickerLabel(s)) + '">' + renderStickerHTML(s) + '</button>';
   }).join('');
   var evHtml;
   if(occ.length){ evHtml = occ.map(function(o){ return eventCardHTML(o.ev, o.occ); }).join(''); }
@@ -24395,7 +24465,7 @@ function keepRowHTML(ev){
   return '<div class="krow" data-id="' + escAttr(ev.id) + '">' +
     '<button type="button" class="kbody" data-act="goto" data-date="' + ev.date + '">' +
       '<span class="kdate">' + esc(dateLine) + '</span>' +
-      '<span class="ktitle">' + (ev.sticker ? '<span class="ke">' + esc(ev.sticker) + '</span> ' : '') + esc(ev.title) + '</span>' +
+      '<span class="ktitle">' + (ev.sticker ? '<span class="ke">' + renderStickerHTML(ev.sticker) + '</span> ' : '') + esc(ev.title) + '</span>' +
       '<span class="kmeta">' + esc(meta.join(' · ')) + '</span>' +
       (ev.note ? '<span class="knote">' + esc(ev.note) + '</span>' : '') +
     '</button>' +
@@ -24425,7 +24495,7 @@ function haystack(ev){
   var p = parseYmd(ev.date);
   var dow = dowOf(ev.date);
   var lm = lunarOf(ev.date);
-  var bits = [ev.title, ev.note, ev.location, ev.category, ev.source, ev.sticker, ev.date,
+  var bits = [ev.title, ev.note, ev.location, ev.category, ev.source, ev.sticker, stickerLabel(ev.sticker), ev.date,
     p.y + '년 ' + p.m + '월 ' + p.d + '일', p.m + '월 ' + p.d + '일', WD_FULL[dow], WD_KO[dow] + '요일',
     ev.time, ev.endTime];
   if(lm){ bits.push('음력 ' + lm.label, '음 ' + lm.md, lm.md); }
@@ -24445,7 +24515,7 @@ function allRowHTML(ev){
   var keepmark = ev.kept ? '<span class="keepmark"><svg class="glyph" aria-hidden="true"><use href="#glyph-bookmark"></use></svg>보관됨</span>' : '';
   return '<button type="button" class="orow" data-act="goto" data-date="' + ev.date + '">' +
     '<span class="odate">' + esc(dateLine) + '</span>' +
-    '<span class="otitle">' + (ev.sticker ? '<span class="ke">' + esc(ev.sticker) + '</span> ' : '') + esc(ev.title) + keepmark + '</span>' +
+    '<span class="otitle">' + (ev.sticker ? '<span class="ke">' + renderStickerHTML(ev.sticker) + '</span> ' : '') + esc(ev.title) + keepmark + '</span>' +
     '<span class="ometa">' + esc(meta.join(' · ')) + '</span>' +
     (ev.note ? '<span class="onote">' + esc(ev.note) + '</span>' : '') +
   '</button>';
@@ -24618,7 +24688,7 @@ function renderFormStickers(){
   var html = '<button type="button" class="sbtn none' + (cur === '' ? ' on' : '') + '" data-fsticker="" aria-pressed="' + (cur === '' ? 'true' : 'false') + '">없음</button>';
   html += STICKERS.map(function(s){
     var on = cur === s;
-    return '<button type="button" class="sbtn' + (on ? ' on' : '') + '" data-fsticker="' + s + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="스티커 ' + s + '">' + s + '</button>';
+    return '<button type="button" class="sbtn' + (on ? ' on' : '') + '" data-fsticker="' + escAttr(s) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="스티커 ' + escAttr(stickerLabel(s)) + '">' + renderStickerHTML(s) + '</button>';
   }).join('');
   $('fStickers').innerHTML = html;
 }
@@ -24763,7 +24833,7 @@ function buildICS(){
       lines.push('DTSTART;VALUE=DATE:' + dpart);
       lines.push('DTEND;VALUE=DATE:' + addDays(ev.date, 1).replace(/-/g, ''));
     }
-    lines.push('SUMMARY:' + escICS((ev.sticker ? ev.sticker + ' ' : '') + ev.title));
+    lines.push('SUMMARY:' + escICS((ev.sticker ? stickerPlainText(ev.sticker) + ' ' : '') + ev.title));
     if(ev.location) lines.push('LOCATION:' + escICS(ev.location));
     var desc = [];
     if(ev.note) desc.push(ev.note);
