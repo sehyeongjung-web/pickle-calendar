@@ -122,6 +122,16 @@ h1,h2,h3,p{ margin:0; }
 .wd.sun{ color:var(--sun); }
 .wd.sat{ color:var(--sat); }
 .grid{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
+/* 달력 격자 4방향 스와이프(월·연 이동): 격자 안 터치는 브라우저 스크롤에 뺏기지 않게 JS가 처리 */
+#calGrid{ touch-action:none; -webkit-user-select:none; user-select:none; }
+@keyframes calSwNext{ from{ opacity:.35; transform:translateX(16px); } to{ opacity:1; transform:none; } }
+@keyframes calSwPrev{ from{ opacity:.35; transform:translateX(-16px); } to{ opacity:1; transform:none; } }
+@keyframes calSwYearNext{ from{ opacity:.35; transform:translateY(16px); } to{ opacity:1; transform:none; } }
+@keyframes calSwYearPrev{ from{ opacity:.35; transform:translateY(-16px); } to{ opacity:1; transform:none; } }
+#calGrid.sw-in-next{ animation:calSwNext .22s ease-out; }
+#calGrid.sw-in-prev{ animation:calSwPrev .22s ease-out; }
+#calGrid.sw-in-year-next{ animation:calSwYearNext .22s ease-out; }
+#calGrid.sw-in-year-prev{ animation:calSwYearPrev .22s ease-out; }
 .cell{
   position:relative; display:flex; flex-direction:column; align-items:center;
   min-height:82px; padding:5px 1px 4px; border-radius:12px; overflow:hidden;
@@ -24643,11 +24653,13 @@ function jumpTo(ds){
   });
 }
 
-function stepMonth(delta){
-  var y = state.viewY, m = state.viewM + delta;
-  if(m < 1){ m = 12; y--; }
-  else if(m > 12){ m = 1; y++; }
-  if(!monthInRange(y, m)) return;
+function stepMonth(delta, opts){
+  var total = monthIndex(state.viewY, state.viewM) + delta;
+  if(total < MIN_IDX || total > MAX_IDX){
+    if(opts && opts.fromSwipe) showToast('달력 범위 끝이에요 · 1965년 1월~2028년 12월');
+    return false;
+  }
+  var y = Math.floor(total / 12), m = (total % 12) + 1;
   state.viewY = y;
   state.viewM = m;
   var p = parseYmd(state.sel);
@@ -24657,6 +24669,80 @@ function stepMonth(delta){
   renderCalendar();
   renderDetail();
   window.scrollTo({ top: 0 });
+  if(opts && opts.fromSwipe){
+    gridSwipeFx(delta);
+    var tag = delta === 1 ? '(+1달)' : delta === -1 ? '(-1달)' : delta === 12 ? '(+1년)' : '(-1년)';
+    showToast(y + '년 ' + m + '월 ' + tag);
+  }
+  return true;
+}
+
+/* ---------- 달력 격자 4방향 스와이프: 좌=다음 달 · 우=이전 달 · 위=1년 후 · 아래=1년 전 ---------- */
+var swipeState = null;
+var suppressClickUntil = 0;
+var swFxTimer = null;
+var SWIPE_MIN = 55;
+
+function gridSwipeFx(delta){
+  var cls = delta === 1 ? 'sw-in-next' : delta === -1 ? 'sw-in-prev' : delta === 12 ? 'sw-in-year-next' : 'sw-in-year-prev';
+  gridEl.classList.remove('sw-in-next', 'sw-in-prev', 'sw-in-year-next', 'sw-in-year-prev');
+  void gridEl.offsetWidth;
+  gridEl.classList.add(cls);
+  clearTimeout(swFxTimer);
+  swFxTimer = setTimeout(function(){ gridEl.classList.remove(cls); }, 320);
+}
+
+function sheetIsOpen(){
+  return !sheet.hidden || sheet.classList.contains('open') || !sheetBackdrop.hidden;
+}
+
+function onGridTouchStart(e){
+  swipeState = null;
+  if(state.tab !== 'calendar') return;
+  if(sheetIsOpen()) return;
+  if(e.touches.length !== 1) return; /* 1손가락만 */
+  var t = e.touches[0];
+  swipeState = { x: t.clientX, y: t.clientY, axis: null, moved: false };
+}
+
+function onGridTouchMove(e){
+  if(!swipeState) return;
+  if(e.touches.length !== 1){ swipeState = null; return; }
+  var t = e.touches[0];
+  var dx = t.clientX - swipeState.x, dy = t.clientY - swipeState.y;
+  var ax = Math.abs(dx), ay = Math.abs(dy);
+  if(!swipeState.axis){
+    if(Math.max(ax, ay) < 8) return;
+    swipeState.axis = ax >= ay ? 'x' : 'y'; /* 우세 축 판별 */
+  }
+  var primary = swipeState.axis === 'x' ? ax : ay;
+  if(primary > 12){
+    swipeState.moved = true;
+    /* 달력 위 세로/가로 스와이프가 페이지 스크롤·pull-to-refresh를 일으키지 않게 */
+    if(e.cancelable) e.preventDefault();
+  }
+}
+
+function onGridTouchEnd(e){
+  if(!swipeState) return;
+  var s = swipeState;
+  swipeState = null;
+  if(!e.changedTouches || !e.changedTouches.length) return;
+  var t = e.changedTouches[0];
+  var dx = t.clientX - s.x, dy = t.clientY - s.y;
+  var ax = Math.abs(dx), ay = Math.abs(dy);
+  if(s.moved) suppressClickUntil = Date.now() + 450; /* 스와이프 뒤 유령 클릭 방지 */
+  var axis = s.axis || (ax >= ay ? 'x' : 'y');
+  var delta = 0;
+  if(axis === 'x'){
+    if(dx < -SWIPE_MIN) delta = 1;       /* 왼쪽으로 밀기 → 다음 달 */
+    else if(dx > SWIPE_MIN) delta = -1;  /* 오른쪽으로 밀기 → 이전 달 */
+  } else {
+    if(dy < -SWIPE_MIN) delta = 12;      /* 위로 밀기 → 1년 후 */
+    else if(dy > SWIPE_MIN) delta = -12; /* 아래로 내리기 → 1년 전 */
+  }
+  if(!delta) return; /* 짧은 탭(<12px)·작은 이동은 기존 날짜 선택에 맡김 */
+  stepMonth(delta, { fromSwipe: true });
 }
 
 function goToday(){
@@ -24852,6 +24938,7 @@ function buildICS(){
 /* ---------- events ---------- */
 function bind(){
   gridEl.addEventListener('click', function(e){
+    if(Date.now() < suppressClickUntil) return; /* 스와이프 직후 합성 클릭 무시 */
     var cell = e.target.closest('.cell[data-date]');
     if(!cell) return;
     var ds = cell.getAttribute('data-date');
@@ -24917,6 +25004,12 @@ function bind(){
   $('prevBtn').addEventListener('click', function(){ stepMonth(-1); });
   $('nextBtn').addEventListener('click', function(){ stepMonth(1); });
   $('todayBtn').addEventListener('click', goToday);
+
+  /* 달력 격자(#calGrid)에만 4방향 스와이프 바인딩 — 상세 패널·모달 시트 스크롤은 건드리지 않음 */
+  gridEl.addEventListener('touchstart', onGridTouchStart, { passive: true });
+  gridEl.addEventListener('touchmove', onGridTouchMove, { passive: false });
+  gridEl.addEventListener('touchend', onGridTouchEnd, { passive: true });
+  gridEl.addEventListener('touchcancel', function(){ swipeState = null; }, { passive: true });
 
   $('fStickers').addEventListener('click', function(e){
     var b = e.target.closest('[data-fsticker]');
